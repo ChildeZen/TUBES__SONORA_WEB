@@ -13,6 +13,12 @@ class SonoraFlowTest extends TestCase
 
     public function test_registration_and_rating_flow_uses_laravel_sessions_and_models(): void
     {
+        $admin = User::create([
+            'name' => 'Administrator',
+            'email' => 'admin@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
         $song = Song::create([
             'title' => 'Lagu Uji',
             'artist' => 'Artis Uji',
@@ -30,8 +36,23 @@ class SonoraFlowTest extends TestCase
         $this->postJson('/api.php?action=rate', [
             'song_id' => $song->id,
             'score' => 4,
-            'review' => 'Bagus',
+            'review' => '   ',
         ])->assertOk();
+
+        $this->getJson("/api.php?action=song&id={$song->id}")
+            ->assertOk()
+            ->assertJsonPath('song.average_rating', 4)
+            ->assertJsonPath('song.rating_count', 1)
+            ->assertJsonPath('breakdown.4', 1)
+            ->assertJsonCount(0, 'reviews')
+            ->assertJsonPath('user_rating.score', 4);
+        $this->getJson('/api.php?action=songs')
+            ->assertOk()
+            ->assertJsonPath('stats.total_reviews', 0);
+        $this->assertDatabaseMissing('notifications', [
+            'notifiable_id' => $admin->id,
+            'notifiable_type' => User::class,
+        ]);
 
         $this->postJson('/api.php?action=rate', [
             'song_id' => $song->id,
@@ -39,6 +60,7 @@ class SonoraFlowTest extends TestCase
             'review' => 'Sangat bagus',
         ])->assertOk();
 
+        $this->assertDatabaseCount('notifications', 1);
         $this->assertDatabaseCount('ratings', 1);
         $this->assertDatabaseHas('ratings', [
             'song_id' => $song->id,
@@ -50,28 +72,33 @@ class SonoraFlowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('song.average_rating', 5)
             ->assertJsonPath('breakdown.5', 1)
-            ->assertJsonPath('user_rating.score', 5);
+            ->assertJsonPath('user_rating.score', 5)
+            ->assertJsonCount(1, 'reviews')
+            ->assertJsonPath('reviews.0.review', 'Sangat bagus');
+        $this->getJson('/api.php?action=songs')
+            ->assertOk()
+            ->assertJsonPath('stats.total_reviews', 1);
     }
 
-    public function test_song_management_is_limited_to_admins(): void
+    public function test_admins_are_notified_only_when_a_user_writes_a_review(): void
     {
-        $user = User::create([
-            'name' => 'Pendengar',
-            'email' => 'pendengar@example.com',
-            'password' => 'password',
-            'role' => 'user',
-        ]);
-
-        $this->actingAs($user)->postJson('/api.php?action=add-song', [
-            'title' => 'Lagu Ditolak',
-            'artist' => 'Artis',
-        ])->assertForbidden();
-
         $admin = User::create([
             'name' => 'Administrator',
             'email' => 'admin@example.com',
             'password' => 'password',
             'role' => 'admin',
+        ]);
+        $otherAdmin = User::create([
+            'name' => 'Administrator Kedua',
+            'email' => 'admin-kedua@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
         ]);
 
         $this->actingAs($admin)->postJson('/api.php?action=add-song', [
@@ -80,13 +107,213 @@ class SonoraFlowTest extends TestCase
         ])->assertCreated()
             ->assertJsonPath('message', 'Lagu berhasil ditambahkan.');
 
-        $this->assertDatabaseHas('songs', ['title' => 'Lagu Baru']);
+        $this->assertDatabaseHas('songs', [
+            'title' => 'Lagu Baru',
+            'artist' => 'Artis Baru',
+        ]);
+        $this->actingAs($otherAdmin)->getJson('/api.php?action=song-notifications')
+            ->assertOk()
+            ->assertJsonCount(1, 'notifications')
+            ->assertJsonFragment([
+                'kind' => 'song_added',
+                'title' => 'Lagu Baru',
+                'actor' => 'Administrator',
+            ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=add-song', [
+            'title' => 'Lagu Komunitas',
+            'artist' => 'Artis Komunitas',
+        ])->assertCreated()
+            ->assertJsonPath('message', 'Lagu berhasil ditambahkan.');
+
+        $communitySong = Song::query()->where('title', 'Lagu Komunitas')->firstOrFail();
+        $this->assertDatabaseHas('songs', [
+            'title' => 'Lagu Komunitas',
+            'artist' => 'Artis Komunitas',
+        ]);
+        $this->getJson('/api.php?action=songs')->assertOk()
+            ->assertJsonFragment([
+                'title' => 'Lagu Komunitas',
+                'artist' => 'Artis Komunitas',
+            ]);
+
+        $this->assertDatabaseMissing('notifications', [
+            'notifiable_id' => $user->id,
+            'notifiable_type' => User::class,
+        ]);
+        $this->getJson('/api.php?action=song-notifications')->assertForbidden();
+
+        $notificationResponse = $this->actingAs($admin)->getJson('/api.php?action=song-notifications');
+        $notificationResponse
+            ->assertOk()
+            ->assertJsonCount(1, 'notifications')
+            ->assertJsonPath('unread_count', 1)
+            ->assertJsonFragment([
+                'kind' => 'song_added',
+                'song_id' => $communitySong->id,
+                'title' => 'Lagu Komunitas',
+                'actor' => 'Pendengar',
+            ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=rate', [
+            'song_id' => $communitySong->id,
+            'score' => 5,
+            'review' => ' ',
+        ])->assertOk();
+        $this->assertDatabaseCount('notifications', 3);
+
+        $this->postJson('/api.php?action=rate', [
+            'song_id' => $communitySong->id,
+            'score' => 5,
+            'review' => 'Lagu ini enak didengar.',
+        ])->assertOk();
+        $this->assertDatabaseCount('notifications', 5);
+
+        $notificationResponse = $this->actingAs($admin)->getJson('/api.php?action=song-notifications');
+        $notificationResponse
+            ->assertOk()
+            ->assertJsonCount(2, 'notifications')
+            ->assertJsonPath('unread_count', 2)
+            ->assertJsonFragment([
+                'kind' => 'review_added',
+                'song_id' => $communitySong->id,
+                'title' => 'Lagu Komunitas',
+                'artist' => 'Artis Komunitas',
+                'actor' => 'Pendengar',
+                'review' => 'Lagu ini enak didengar.',
+            ]);
+
+        $notificationId = $notificationResponse->json('notifications.0.id');
+        $this->assertDatabaseHas('notifications', [
+            'id' => $notificationId,
+            'notifiable_id' => $admin->id,
+            'read_at' => null,
+        ]);
+        $this->actingAs($user)->postJson('/api.php?action=read-song-notification', [
+            'id' => $notificationId,
+        ])->assertForbidden();
+        $this->actingAs($otherAdmin)->postJson('/api.php?action=read-song-notification', [
+            'id' => $notificationId,
+        ])->assertNotFound();
+        $this->actingAs($admin)->postJson('/api.php?action=read-song-notification', [
+            'id' => $notificationId,
+        ])->assertOk();
+        $this->assertDatabaseMissing('notifications', [
+            'id' => $notificationId,
+            'notifiable_id' => $admin->id,
+            'read_at' => null,
+        ]);
+        $this->getJson('/api.php?action=song-notifications')
+            ->assertOk()
+            ->assertJsonPath('unread_count', 1)
+            ->assertJsonFragment(['id' => $notificationId, 'is_read' => true]);
+        $this->actingAs($user)->postJson('/api.php?action=read-all-song-notifications')
+            ->assertForbidden();
+
+        $this->actingAs($user)->postJson('/api.php?action=add-song', [
+            'title' => 'Lagu Komunitas Kedua',
+            'artist' => 'Artis Komunitas',
+        ])->assertCreated();
+        $secondSong = Song::query()->where('title', 'Lagu Komunitas Kedua')->firstOrFail();
+        $this->postJson('/api.php?action=rate', [
+            'song_id' => $secondSong->id,
+            'score' => 4,
+            'review' => 'Melodi yang menarik.',
+        ])->assertOk();
+        $this->assertDatabaseCount('notifications', 9);
+        $this->actingAs($admin)->postJson('/api.php?action=read-all-song-notifications')
+            ->assertOk()
+            ->assertJsonPath('updated', 3);
+        $this->getJson('/api.php?action=song-notifications')
+            ->assertOk()
+            ->assertJsonPath('unread_count', 0)
+            ->assertJsonCount(4, 'notifications');
+    }
+
+    public function test_adding_a_song_requires_authentication(): void
+    {
+        $this->postJson('/api.php?action=add-song', [
+            'title' => 'Lagu Anonim',
+            'artist' => 'Artis',
+        ])->assertUnauthorized()
+            ->assertJsonPath('error', 'Silakan login terlebih dahulu.');
+
+        $this->assertDatabaseMissing('songs', ['title' => 'Lagu Anonim']);
+    }
+
+    public function test_only_admins_can_edit_or_delete_songs(): void
+    {
+        $song = Song::create([
+            'title' => 'Lagu Dijaga',
+            'artist' => 'Artis',
+        ]);
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+        $admin = User::create([
+            'name' => 'Administrator',
+            'email' => 'admin@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=update-song', [
+            'id' => $song->id,
+            'title' => 'Judul Ditolak',
+            'artist' => 'Artis',
+        ])->assertForbidden();
+        $this->postJson('/api.php?action=delete-song', ['id' => $song->id])
+            ->assertForbidden();
+        $this->assertModelExists($song);
+
+        $this->actingAs($admin)->postJson('/api.php?action=update-song', [
+            'id' => $song->id,
+            'title' => 'Judul Diperbarui',
+            'artist' => 'Artis',
+        ])->assertOk();
+        $this->assertDatabaseHas('songs', ['id' => $song->id, 'title' => 'Judul Diperbarui']);
+
+        $this->postJson('/api.php?action=delete-song', ['id' => $song->id])->assertOk();
+        $this->assertDatabaseMissing('songs', ['id' => $song->id]);
     }
 
     public function test_sonora_pages_render_with_laravel_routes(): void
     {
-        $this->get('/')->assertOk()->assertSee('Setiap lagu punya');
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('Setiap lagu punya')
+            ->assertSee('Temukan lagu acak')
+            ->assertSee('Kembali ke atas');
         $this->get('/login')->assertOk()->assertSee('Masuk ke Sonora');
         $this->get('/register')->assertOk()->assertSee('Buat akun baru');
+    }
+
+    public function test_logged_in_users_see_the_add_song_action(): void
+    {
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+
+        $this->actingAs($user)->get('/')
+            ->assertOk()
+            ->assertSee('+ Tambah Lagu')
+            ->assertDontSee('notificationToggle');
+
+        $admin = User::create([
+            'name' => 'Administrator',
+            'email' => 'admin@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+
+        $this->actingAs($admin)->get('/')
+            ->assertOk()
+            ->assertSee('notificationToggle');
     }
 }

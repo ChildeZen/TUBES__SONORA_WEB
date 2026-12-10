@@ -20,6 +20,7 @@
         <path d="m21 21-4.35-4.35"></path>
       </svg>
       <input id="search" type="search" placeholder="Cari lagu, artis, atau genre..." aria-label="Cari lagu">
+      <button type="button" id="clearSearch" class="search-clear" aria-label="Hapus pencarian" hidden>×</button>
     </div>
     <div class="nav-actions">
       <button type="button" id="themeToggle" class="theme-toggle" aria-label="Ganti ke Mode Gelap"></button>
@@ -43,7 +44,37 @@
             </span>
           @endif
         </div>
-        @if ($isAdmin)<button class="btn btn-dark" onclick="openSongModal()">+ Tambah Lagu</button>@endif
+        @if ($isAdmin)
+          <div class="notification-wrap">
+            <button type="button" id="notificationToggle" class="notification-toggle" aria-label="Notifikasi admin" aria-controls="notificationPanel" aria-expanded="false">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                <path d="M10 21h4"></path>
+              </svg>
+              <span id="notificationCount" class="notification-count" hidden></span>
+            </button>
+            <div id="notificationPanel" class="notification-panel" hidden>
+              <div class="notification-panel-head">
+                <div>
+                  <strong>Notifikasi lagu</strong>
+                  <span id="notificationUnread">Memuat...</span>
+                </div>
+                <div class="notification-panel-actions">
+                  <button type="button" id="notificationMarkAll" class="notification-mark-all" hidden>Tandai semua dibaca</button>
+                  <button type="button" id="notificationClose" class="notification-close" aria-label="Tutup notifikasi">×</button>
+                </div>
+              </div>
+              <div class="notification-filters" role="group" aria-label="Filter notifikasi">
+                <button type="button" class="active" data-notification-filter="all" aria-pressed="true">Semua</button>
+                <button type="button" data-notification-filter="unread" aria-pressed="false">Belum dibaca</button>
+              </div>
+              <div id="notificationList" class="notification-list">
+                <p class="notification-empty">Memuat notifikasi...</p>
+              </div>
+            </div>
+          </div>
+        @endif
+        <button class="btn btn-dark" onclick="openSongModal()">+ Tambah Lagu</button>
         <button class="btn btn-light" onclick="logout()">Keluar</button>
       @else
         <a class="btn btn-light" href="{{ route('login') }}">Masuk</a>
@@ -60,6 +91,9 @@
         <p class="hero-copy">Jelajahi koleksi, beri rating bintang, bagikan ulasanmu, dan temukan lagu yang paling sering diputar ulang.</p>
         <div class="hero-footer">
           <a class="btn btn-hero" href="#koleksi">Mulai Beri Nilai</a>
+          <button type="button" id="randomSong" class="btn btn-hero-random">
+            <span aria-hidden="true">♫</span> Temukan lagu acak
+          </button>
           <div class="hero-stats" id="heroStats">Memuat koleksi...</div>
         </div>
       </div>
@@ -132,6 +166,7 @@
     </form>
   </dialog>
 
+  <button type="button" id="backToTop" class="back-to-top" aria-label="Kembali ke atas" title="Kembali ke atas">↑</button>
   <div id="toast" role="status" aria-live="polite"></div>
   <script>window.APP_USER = {{ Illuminate\Support\Js::from($user) }};</script>
   <script src="{{ asset('assets/theme.js') }}"></script>

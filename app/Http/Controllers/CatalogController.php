@@ -41,7 +41,7 @@ class CatalogController extends Controller
         }
 
         try {
-            $tracks = $this->searchItunes('top hits all', 30);
+            $tracks = $this->searchItunes('all songs', 54);
         } catch (ConnectionException|RequestException) {
             return response()->json(['error' => 'Katalog lagu belum dapat disinkronkan dari iTunes.'], 502);
         }

@@ -4,17 +4,33 @@ const topGrid = document.querySelector('#topRatedGrid');
 const genreFilters = document.querySelector('#genreFilters');
 const sortSelect = document.querySelector('#sortSelect');
 const search = document.querySelector('#search');
+const clearSearchButton = document.querySelector('#clearSearch');
 const dialog = document.querySelector('#songDialog');
 const detailDialog = document.querySelector('#detailDialog');
 const detailContent = document.querySelector('#detailContent');
 const form = document.querySelector('#songForm');
+const randomSongButton = document.querySelector('#randomSong');
+const backToTopButton = document.querySelector('#backToTop');
+const notificationToggle = document.querySelector('#notificationToggle');
+const notificationPanel = document.querySelector('#notificationPanel');
+const notificationClose = document.querySelector('#notificationClose');
+const notificationMarkAll = document.querySelector('#notificationMarkAll');
+const notificationCount = document.querySelector('#notificationCount');
+const notificationUnread = document.querySelector('#notificationUnread');
+const notificationList = document.querySelector('#notificationList');
+const notificationFilters = document.querySelector('.notification-filters');
 
 let currentGenre = '';
 let currentSort = 'rating_desc';
 let currentSearch = '';
+let visibleSongs = [];
 const songsById = new Map();
 let activeDetailSongId = null;
 let selectedScore = 0;
+let notificationErrorShown = false;
+let notificationFilter = 'all';
+let notificationUnreadCount = 0;
+let songNotifications = [];
 
 async function api(action, data = null) {
   const options = {
@@ -44,6 +60,137 @@ function toast(message) {
   box.classList.add('show');
   setTimeout(() => box.classList.remove('show'), 2600);
 }
+
+async function checkSongNotifications() {
+  if (window.APP_USER?.role !== 'admin') return;
+
+  try {
+    const result = await api('song-notifications');
+    notificationErrorShown = false;
+    renderSongNotifications(result.notifications || [], Number(result.unread_count || 0));
+  } catch (error) {
+    if (!notificationErrorShown) {
+      toast(`Pemberitahuan admin gagal dimuat: ${error.message}`);
+    }
+    notificationErrorShown = true;
+  }
+}
+
+function renderSongNotifications(notifications, unreadCount) {
+  if (!notificationList || !notificationCount || !notificationUnread || !notificationToggle) return;
+
+  songNotifications = notifications;
+  notificationUnreadCount = unreadCount;
+  notificationCount.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+  notificationCount.hidden = unreadCount < 1;
+  notificationUnread.textContent = `${unreadCount} belum dibaca`;
+  if (notificationMarkAll) notificationMarkAll.hidden = unreadCount < 1;
+  notificationToggle.setAttribute(
+    'aria-label',
+    unreadCount > 0 ? `Notifikasi admin, ${unreadCount} belum dibaca` : 'Notifikasi admin'
+  );
+
+  const visibleNotifications = notificationFilter === 'unread'
+    ? notifications.filter(notification => !notification.is_read)
+    : notifications;
+
+  if (!visibleNotifications.length) {
+    const emptyMessage = notificationFilter === 'unread'
+      ? 'Semua notifikasi sudah dibaca.'
+      : 'Belum ada notifikasi lagu.';
+    notificationList.innerHTML = `<p class="notification-empty">${emptyMessage}</p>`;
+    return;
+  }
+
+  notificationList.innerHTML = visibleNotifications.map(notification => {
+    const date = notification.created_at
+      ? new Date(notification.created_at).toLocaleString('id-ID')
+      : '';
+    const readClass = notification.is_read ? 'is-read' : 'is-unread';
+    const isReview = notification.kind === 'review_added';
+    const activity = isReview ? 'Ulasan oleh' : 'Lagu baru ditambahkan oleh';
+    const review = isReview
+      ? `<span class="notification-review-preview">${escapeHtml(notification.review)}</span>`
+      : '';
+    return `
+      <button type="button" class="notification-item ${readClass}"
+        data-notification-id="${escapeHtml(notification.id)}"
+        data-song-id="${Number(notification.song_id)}">
+        <span class="notification-item-dot" aria-hidden="true"></span>
+        <span class="notification-item-copy">
+          <strong>${escapeHtml(notification.title)}</strong>
+          <span>${escapeHtml(notification.artist)}</span>
+          ${review}
+          <small>${activity} ${escapeHtml(notification.actor)} · ${escapeHtml(date)}</small>
+        </span>
+      </button>`;
+  }).join('');
+}
+
+notificationToggle?.addEventListener('click', () => {
+  const isOpening = notificationPanel.hidden;
+  notificationPanel.hidden = !isOpening;
+  notificationToggle.setAttribute('aria-expanded', String(isOpening));
+});
+
+notificationClose?.addEventListener('click', () => {
+  notificationPanel.hidden = true;
+  notificationToggle.setAttribute('aria-expanded', 'false');
+});
+
+notificationMarkAll?.addEventListener('click', async () => {
+  notificationMarkAll.disabled = true;
+  try {
+    await api('read-all-song-notifications', {});
+    await checkSongNotifications();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    notificationMarkAll.disabled = false;
+  }
+});
+
+notificationFilters?.addEventListener('click', event => {
+  const filter = event.target.closest('[data-notification-filter]');
+  if (!filter) return;
+
+  notificationFilter = filter.dataset.notificationFilter;
+  notificationFilters.querySelectorAll('[data-notification-filter]').forEach(button => {
+    const isActive = button === filter;
+    button.classList.toggle('active', isActive);
+    button.setAttribute('aria-pressed', String(isActive));
+  });
+  renderSongNotifications(songNotifications, notificationUnreadCount);
+});
+
+notificationList?.addEventListener('click', async event => {
+  const item = event.target.closest('.notification-item');
+  if (!item) return;
+
+  try {
+    await api('read-song-notification', { id: item.dataset.notificationId });
+    await checkSongNotifications();
+    notificationPanel.hidden = true;
+    notificationToggle.setAttribute('aria-expanded', 'false');
+    await openSongDetail(Number(item.dataset.songId));
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+document.addEventListener('click', event => {
+  if (event.target.closest('.notification-wrap')) return;
+  if (notificationPanel && !notificationPanel.hidden) {
+    notificationPanel.hidden = true;
+    notificationToggle.setAttribute('aria-expanded', 'false');
+  }
+});
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !notificationPanel || notificationPanel.hidden) return;
+  notificationPanel.hidden = true;
+  notificationToggle.setAttribute('aria-expanded', 'false');
+});
 
 function escapeHtml(value) {
   const node = document.createElement('div');
@@ -88,7 +235,7 @@ function renderTopRated(topSongs) {
           <div class="top-score">
             <span class="star">★</span>
             <span>${count > 0 ? avg : 'Baru'}</span>
-            <small>(${count} ulasan)</small>
+            <small>(${count} rating)</small>
           </div>
         </div>
       </article>`;
@@ -106,6 +253,8 @@ function renderGenreFilters(genres) {
 }
 
 async function loadSongs() {
+  if (randomSongButton) randomSongButton.disabled = true;
+
   try {
     const params = new URLSearchParams();
     if (currentSearch) params.set('search', currentSearch);
@@ -119,14 +268,16 @@ async function loadSongs() {
     renderTopRated(result.top_rated || []);
     renderGenreFilters(result.genres || []);
 
-    document.querySelector('#songCount').textContent = `${result.songs.length} lagu`;
-    if (!result.songs.length) {
+    visibleSongs = result.songs || [];
+    if (randomSongButton) randomSongButton.disabled = visibleSongs.length === 0;
+    document.querySelector('#songCount').textContent = `${visibleSongs.length} lagu`;
+    if (!visibleSongs.length) {
       grid.innerHTML = '<div class="loading">Tidak ada lagu yang cocok dengan filter ini.</div>';
       return;
     }
 
     const isAdmin = window.APP_USER?.role === 'admin';
-    grid.innerHTML = result.songs.map(song => {
+    grid.innerHTML = visibleSongs.map(song => {
       songsById.set(Number(song.id), song);
       const count = Number(song.rating_count || 0);
       const avg = Number(song.average_rating || 0).toFixed(1);
@@ -161,9 +312,21 @@ async function loadSongs() {
         </article>`;
     }).join('');
   } catch (error) {
+    visibleSongs = [];
+    if (randomSongButton) randomSongButton.disabled = true;
     grid.innerHTML = `<div class="loading">${escapeHtml(error.message)}</div>`;
   }
 }
+
+randomSongButton?.addEventListener('click', () => {
+  if (!visibleSongs.length) {
+    toast('Lagu sedang dimuat. Coba lagi sebentar.');
+    return;
+  }
+
+  const song = visibleSongs[Math.floor(Math.random() * visibleSongs.length)];
+  openSongDetail(Number(song.id));
+});
 
 async function syncCatalog() {
   const response = await fetch('/catalog.php', { credentials: 'same-origin' });
@@ -227,16 +390,13 @@ async function openSongDetail(songId) {
           ? `<img class="user-avatar-img" src="${escapeHtml(rev.user_avatar)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer">`
           : `<span class="user-avatar-fallback">${escapeHtml(name.charAt(0).toUpperCase())}</span>`;
         const adminTag = rev.user_role === 'admin' ? '<span class="role-badge role-badge-admin">Admin</span>' : '';
-        const text = rev.review
-          ? `<p class="review-text">${escapeHtml(rev.review)}</p>`
-          : '<p class="review-text muted-italic">Memberikan rating tanpa ulasan tertulis.</p>';
         return `
           <article class="review-item">
             <div class="review-item-head">
               <div class="review-user">${avatar}<strong>${escapeHtml(name)}</strong>${adminTag}</div>
               <span class="review-score-pill">★ ${Number(rev.score)} / 5</span>
             </div>
-            ${text}
+            <p class="review-text">${escapeHtml(rev.review)}</p>
             <div class="review-date">${escapeHtml(rev.created_at || '')}</div>
           </article>`;
       }).join('')
@@ -258,7 +418,7 @@ async function openSongDetail(songId) {
         <div class="summary-score">
           <div class="summary-number">${total > 0 ? avg.toFixed(1) : '0.0'}</div>
           <div class="summary-stars" aria-hidden="true">${starsText}</div>
-          <div class="summary-count">${total} ulasan</div>
+          <div class="summary-count">${total} rating</div>
         </div>
         <div class="breakdown-list">${breakdownHtml}</div>
       </div>
@@ -480,13 +640,36 @@ sortSelect?.addEventListener('change', () => {
 });
 
 let searchTimer;
+function updateSearchClearButton() {
+  if (clearSearchButton) clearSearchButton.hidden = search.value.trim() === '';
+}
+
 search.addEventListener('input', () => {
+  updateSearchClearButton();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     currentSearch = search.value.trim();
     loadSongs();
   }, 250);
 });
+
+clearSearchButton?.addEventListener('click', () => {
+  clearTimeout(searchTimer);
+  search.value = '';
+  currentSearch = '';
+  updateSearchClearButton();
+  search.focus();
+  loadSongs();
+});
+
+backToTopButton?.addEventListener('click', () => {
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  window.scrollTo({ top: 0, behavior });
+});
+
+window.addEventListener('scroll', () => {
+  backToTopButton?.classList.toggle('is-visible', window.scrollY > 420);
+}, { passive: true });
 
 [dialog, detailDialog].forEach(dlg => {
   dlg?.addEventListener('click', event => {
@@ -495,3 +678,5 @@ search.addEventListener('input', () => {
 });
 
 syncCatalog().catch(error => toast(error.message)).finally(() => loadSongs());
+checkSongNotifications();
+window.setInterval(checkSongNotifications, 30000);

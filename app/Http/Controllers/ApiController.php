@@ -5,10 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Rating;
 use App\Models\Song;
 use App\Models\User;
+use App\Notifications\SongAddedNotification;
+use App\Notifications\SongReviewNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 
 class ApiController extends Controller
 {
@@ -22,6 +26,9 @@ class ApiController extends Controller
             ['logout', 'POST'] => $this->logout($request),
             ['songs', 'GET'] => $this->songs($request),
             ['song', 'GET'] => $this->song($request),
+            ['song-notifications', 'GET'] => $this->songNotifications(),
+            ['read-song-notification', 'POST'] => $this->readSongNotification($request),
+            ['read-all-song-notifications', 'POST'] => $this->readAllSongNotifications(),
             ['add-song', 'POST'] => $this->addSong($request),
             ['update-song', 'POST'] => $this->updateSong($request),
             ['delete-song', 'POST'] => $this->deleteSong($request),
@@ -67,6 +74,7 @@ class ApiController extends Controller
 
         if (Auth::attempt(['email' => $email, 'password' => $password])) {
             $request->session()->regenerate();
+
             return response()->json([
                 'message' => 'Login berhasil.',
                 'user' => $this->userPayload(Auth::user()),
@@ -135,7 +143,10 @@ class ApiController extends Controller
             'songs' => $songs,
             'stats' => [
                 'total_songs' => Song::count(),
-                'total_reviews' => Rating::count(),
+                'total_reviews' => Rating::query()
+                    ->whereNotNull('review')
+                    ->whereRaw('TRIM(review) <> ?', [''])
+                    ->count(),
             ],
             'genres' => Song::query()->whereNotNull('genre')->where('genre', '<>', '')
                 ->distinct()->orderBy('genre')->pluck('genre'),
@@ -160,6 +171,8 @@ class ApiController extends Controller
 
         $reviews = Rating::query()->with('user:id,name,role,avatar')
             ->where('song_id', $song->id)
+            ->whereNotNull('review')
+            ->whereRaw('TRIM(review) <> ?', [''])
             ->orderByDesc('created_at')->orderByDesc('id')
             ->get()
             ->map(fn (Rating $rating): array => [
@@ -188,8 +201,8 @@ class ApiController extends Controller
 
     private function addSong(Request $request): JsonResponse
     {
-        if ($response = $this->adminError()) {
-            return $response;
+        if (! Auth::check()) {
+            return response()->json(['error' => 'Silakan login terlebih dahulu.'], 401);
         }
 
         [$attributes, $error] = $this->songAttributes($request);
@@ -197,9 +210,107 @@ class ApiController extends Controller
             return $error;
         }
 
-        $song = Song::create($attributes);
+        $user = Auth::user();
+        $song = DB::transaction(function () use ($attributes, $user): Song {
+            $song = Song::create($attributes);
+            Notification::send(
+                User::query()->where('role', 'admin')->where('id', '!=', $user->id)->get(),
+                new SongAddedNotification($song, $user),
+            );
+
+            return $song;
+        });
 
         return response()->json(['message' => 'Lagu berhasil ditambahkan.', 'id' => $song->id], 201);
+    }
+
+    private function songNotifications(): JsonResponse
+    {
+        if ($response = $this->adminError()) {
+            return $response;
+        }
+
+        $admin = Auth::user();
+        $notificationTypes = $this->songNotificationTypes();
+        $notifications = $admin->notifications()
+            ->whereIn('type', $notificationTypes)
+            ->latest()
+            ->limit(20)
+            ->get();
+        $payload = $notifications->map(function (DatabaseNotification $notification): array {
+            $isReview = $notification->type === SongReviewNotification::class;
+
+            return [
+                'id' => $notification->id,
+                'kind' => $isReview ? 'review_added' : 'song_added',
+                'song_id' => $notification->data['song_id'],
+                'title' => $notification->data['title'],
+                'artist' => $notification->data['artist'],
+                'actor' => $isReview
+                    ? $notification->data['reviewer']
+                    : $notification->data['added_by'],
+                'review' => $notification->data['review'] ?? null,
+                'created_at' => $notification->created_at,
+                'is_read' => $notification->read_at !== null,
+            ];
+        })->values();
+
+        return response()->json([
+            'notifications' => $payload,
+            'unread_count' => $admin->unreadNotifications()
+                ->whereIn('type', $notificationTypes)
+                ->count(),
+        ]);
+    }
+
+    private function readSongNotification(Request $request): JsonResponse
+    {
+        if ($response = $this->adminError()) {
+            return $response;
+        }
+
+        $id = $request->input('id');
+        if (! is_string($id) || $id === '') {
+            return response()->json(['error' => 'Notifikasi tidak ditemukan.'], 404);
+        }
+
+        $notification = Auth::user()->notifications()
+            ->whereIn('type', $this->songNotificationTypes())
+            ->find($id);
+        if (! $notification) {
+            return response()->json(['error' => 'Notifikasi tidak ditemukan.'], 404);
+        }
+
+        $notification->markAsRead();
+
+        return response()->json(['message' => 'Notifikasi ditandai sudah dibaca.']);
+    }
+
+    private function readAllSongNotifications(): JsonResponse
+    {
+        if ($response = $this->adminError()) {
+            return $response;
+        }
+
+        $updated = Auth::user()->unreadNotifications()
+            ->whereIn('type', $this->songNotificationTypes())
+            ->update([
+                'read_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+        return response()->json(['updated' => $updated]);
+    }
+
+    /**
+     * @return array<int, class-string>
+     */
+    private function songNotificationTypes(): array
+    {
+        return [
+            SongAddedNotification::class,
+            SongReviewNotification::class,
+        ];
     }
 
     private function updateSong(Request $request): JsonResponse
@@ -253,10 +364,28 @@ class ApiController extends Controller
             return response()->json(['error' => 'Lagu tidak ditemukan.'], 404);
         }
 
-        Rating::updateOrCreate(
-            ['song_id' => $songId, 'user_id' => Auth::id()],
-            ['score' => $score, 'review' => trim((string) $request->input('review', ''))],
-        );
+        $review = trim((string) $request->input('review', ''));
+        $user = Auth::user();
+        $song = Song::findOrFail($songId);
+
+        DB::transaction(function () use ($song, $score, $review, $user): void {
+            $rating = Rating::firstOrNew([
+                'song_id' => $song->id,
+                'user_id' => $user->id,
+            ]);
+            $isFirstWrittenReview = $review !== '' && trim((string) $rating->review) === '';
+
+            $rating->score = $score;
+            $rating->review = $review;
+            $rating->save();
+
+            if ($isFirstWrittenReview) {
+                Notification::send(
+                    User::query()->where('role', 'admin')->where('id', '!=', $user->id)->get(),
+                    new SongReviewNotification($song, $user, $review),
+                );
+            }
+        });
 
         return response()->json(['message' => 'Rating berhasil disimpan.']);
     }
@@ -333,5 +462,4 @@ class ApiController extends Controller
 
         return $payload;
     }
-
 }
