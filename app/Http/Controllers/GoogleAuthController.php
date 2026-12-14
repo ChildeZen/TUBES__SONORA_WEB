@@ -2,27 +2,25 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\GoogleAuthRequest;
+use App\Http\Resources\UserResource;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 
 class GoogleAuthController extends Controller
 {
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(GoogleAuthRequest $request): JsonResponse
     {
         $clientId = (string) config('services.google.client_id');
         if ($clientId === '') {
             return response()->json(['error' => 'Login Google belum dikonfigurasi. Isi GOOGLE_CLIENT_ID di file .env.'], 503);
         }
 
-        $credential = trim((string) $request->input('credential', ''));
-        if ($credential === '') {
-            return response()->json(['error' => 'Token Google tidak valid.'], 422);
-        }
+        $credential = $request->validated('credential');
 
         try {
             $payload = Http::acceptJson()
@@ -81,13 +79,7 @@ class GoogleAuthController extends Controller
 
         return response()->json([
             'message' => 'Login dengan Google berhasil.',
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-                'avatar' => $user->avatar,
-            ],
+            'user' => (new UserResource($user))->resolve($request),
         ]);
     }
 }

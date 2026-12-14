@@ -35,7 +35,9 @@ Kosongkan variabel tersebut untuk menonaktifkan integrasi login Google.
 
 ## Struktur fitur Laravel
 
-- `app/Http/Controllers/`: API aplikasi, sinkronisasi katalog iTunes, dan verifikasi Google.
+- `app/Http/Controllers/`: controller autentikasi, lagu, rating, notifikasi, katalog iTunes, dan login Google. `ApiController` meneruskan endpoint lama `/api.php?action=...` agar tetap kompatibel.
+- `app/Http/Requests/`: validasi dan otorisasi input API melalui Form Request.
+- `app/Http/Resources/`: format respons JSON untuk pengguna, lagu, rating, dan notifikasi.
 - `app/Models/`: model pengguna, lagu, dan rating.
 - `database/migrations/`: skema tabel aplikasi.
 - `database/seeders/`: akun admin demo.

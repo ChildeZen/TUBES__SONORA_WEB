@@ -11,6 +11,111 @@ class SonoraFlowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_invalid_registration_returns_422_with_the_existing_error_contract(): void
+    {
+        $response = $this->postJson('/api.php?action=register', [
+            'name' => '',
+            'email' => 'invalid-email',
+            'password' => '123',
+        ]);
+
+        $response->assertUnprocessable()
+            ->assertExactJson([
+                'error' => 'Nama, email valid, dan password minimal 6 karakter diperlukan.',
+            ]);
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_duplicate_registration_returns_409_with_the_existing_error_contract(): void
+    {
+        User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+
+        $this->postJson('/api.php?action=register', [
+            'name' => 'Pendengar Lain',
+            'email' => 'PENDENGAR@example.com',
+            'password' => 'password',
+        ])->assertConflict()
+            ->assertExactJson(['error' => 'Email sudah terdaftar.']);
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_invalid_song_input_returns_422_without_creating_a_song(): void
+    {
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=add-song', [
+            'title' => '',
+            'artist' => '',
+        ])->assertUnprocessable()
+            ->assertExactJson(['error' => 'Judul dan artis wajib diisi.']);
+        $this->assertDatabaseCount('songs', 0);
+    }
+
+    public function test_invalid_rating_score_returns_422_without_saving_a_rating(): void
+    {
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+        $song = Song::create([
+            'title' => 'Lagu Uji',
+            'artist' => 'Artis Uji',
+        ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=rate', [
+            'song_id' => $song->id,
+            'score' => 6,
+        ])->assertUnprocessable()
+            ->assertExactJson(['error' => 'Rating harus bernilai 1 sampai 5.']);
+        $this->assertDatabaseCount('ratings', 0);
+    }
+
+    public function test_missing_notification_id_returns_404_with_the_existing_error_contract(): void
+    {
+        $admin = User::create([
+            'name' => 'Administrator',
+            'email' => 'admin@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+
+        $this->actingAs($admin)->postJson('/api.php?action=read-song-notification')
+            ->assertNotFound()
+            ->assertExactJson(['error' => 'Notifikasi tidak ditemukan.']);
+    }
+
+    public function test_missing_google_credential_returns_422_when_google_auth_is_configured(): void
+    {
+        config(['services.google.client_id' => 'google-client-id']);
+
+        $this->postJson('/google-auth.php')
+            ->assertUnprocessable()
+            ->assertExactJson(['error' => 'Token Google tidak valid.']);
+    }
+
+    public function test_unconfigured_google_auth_returns_503_before_credential_validation(): void
+    {
+        config(['services.google.client_id' => '']);
+
+        $this->postJson('/google-auth.php')
+            ->assertStatus(503)
+            ->assertExactJson([
+                'error' => 'Login Google belum dikonfigurasi. Isi GOOGLE_CLIENT_ID di file .env.',
+            ]);
+    }
+
     public function test_registration_and_rating_flow_uses_laravel_sessions_and_models(): void
     {
         $admin = User::create([
