@@ -19,7 +19,7 @@ abstract class SongDataRequest extends ApiFormRequest
             'album' => ['nullable', 'string', 'max:150'],
             'genre' => ['nullable', 'string', 'max:80'],
             'year' => ['nullable', 'integer', 'min:1900', 'max:2100'],
-            'cover_url' => ['nullable', 'string', 'max:500'],
+            'cover_url' => ['nullable', 'url:http,https', 'max:500'],
             'description' => ['nullable', 'string'],
         ];
     }
@@ -52,7 +52,9 @@ abstract class SongDataRequest extends ApiFormRequest
             return 'Tahun lagu tidak valid.';
         }
         if ($errors->has('cover_url')) {
-            return 'URL sampul terlalu panjang.';
+            return mb_strlen((string) $this->input('cover_url', '')) > 500
+                ? 'URL sampul terlalu panjang.'
+                : 'URL sampul tidak valid.';
         }
         if ($errors->has('album') || $errors->has('genre')) {
             return 'Album atau genre terlalu panjang.';

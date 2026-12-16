@@ -33,15 +33,17 @@ let notificationUnreadCount = 0;
 let songNotifications = [];
 
 async function api(action, data = null) {
+  const headers = {
+    'Accept': 'application/json',
+    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
+  };
   const options = {
     credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
-    }
+    headers
   };
   if (data) {
     options.method = 'POST';
+    headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(data);
   }
   const response = await fetch(`${API}?action=${action}`, options);
@@ -198,6 +200,17 @@ function escapeHtml(value) {
   return node.innerHTML;
 }
 
+function formatReviewDate(value) {
+  if (!value) return '';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
 function coverMarkup(song, extraClass = '') {
   const inner = song.cover_url
     ? `<img src="${escapeHtml(song.cover_url)}" alt="${escapeHtml(song.title)}" loading="lazy">`
@@ -314,6 +327,11 @@ async function loadSongs() {
   } catch (error) {
     visibleSongs = [];
     if (randomSongButton) randomSongButton.disabled = true;
+    const statsEl = document.querySelector('#heroStats');
+    if (statsEl) statsEl.textContent = 'Statistik belum tersedia';
+    const countEl = document.querySelector('#songCount');
+    if (countEl) countEl.textContent = '0 lagu';
+    if (topGrid) topGrid.innerHTML = '<div class="loading">Peringkat gagal dimuat.</div>';
     grid.innerHTML = `<div class="loading">${escapeHtml(error.message)}</div>`;
   }
 }
@@ -397,7 +415,7 @@ async function openSongDetail(songId) {
               <span class="review-score-pill">★ ${Number(rev.score)} / 5</span>
             </div>
             <p class="review-text">${escapeHtml(rev.review)}</p>
-            <div class="review-date">${escapeHtml(rev.created_at || '')}</div>
+            <div class="review-date">${escapeHtml(formatReviewDate(rev.created_at))}</div>
           </article>`;
       }).join('')
       : '<p class="empty-reviews">Belum ada ulasan untuk lagu ini. Jadilah yang pertama memberi nilai!</p>';
@@ -505,7 +523,14 @@ async function searchSongSuggestions(query) {
   box.innerHTML = '<div class="suggestion-status">Mencari lagu...</div>';
   box.classList.add('show');
   try {
-    const response = await fetch(`/catalog.php?q=${encodeURIComponent(query)}`);
+    const response = await fetch(`/catalog.php?q=${encodeURIComponent(query)}`, {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    });
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !contentType.includes('application/json')) {
+      throw new Error('Rekomendasi gagal dimuat.');
+    }
     const result = await response.json();
     if (!result.tracks?.length) {
       box.innerHTML = '<div class="suggestion-status">Tidak ada rekomendasi.</div>';
@@ -538,8 +563,12 @@ function applySongSuggestion(track) {
 }
 
 async function logout() {
-  await api('logout', {});
-  location.reload();
+  try {
+    await api('logout', {});
+    location.reload();
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function openSongModal() {

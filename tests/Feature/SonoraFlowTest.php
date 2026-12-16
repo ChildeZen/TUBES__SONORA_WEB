@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Song;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class SonoraFlowTest extends TestCase
@@ -58,6 +59,24 @@ class SonoraFlowTest extends TestCase
             'artist' => '',
         ])->assertUnprocessable()
             ->assertExactJson(['error' => 'Judul dan artis wajib diisi.']);
+        $this->assertDatabaseCount('songs', 0);
+    }
+
+    public function test_invalid_cover_url_returns_422_without_creating_a_song(): void
+    {
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+
+        $this->actingAs($user)->postJson('/api.php?action=add-song', [
+            'title' => 'Lagu Sampul Salah',
+            'artist' => 'Artis Uji',
+            'cover_url' => 'javascript:alert(1)',
+        ])->assertUnprocessable()
+            ->assertExactJson(['error' => 'URL sampul tidak valid.']);
         $this->assertDatabaseCount('songs', 0);
     }
 
@@ -392,8 +411,84 @@ class SonoraFlowTest extends TestCase
             ->assertSee('Setiap lagu punya')
             ->assertSee('Temukan lagu acak')
             ->assertSee('Kembali ke atas');
-        $this->get('/login')->assertOk()->assertSee('Masuk ke Sonora');
+        $this->get('/login')
+            ->assertOk()
+            ->assertSee('Masuk ke Sonora')
+            ->assertDontSee('</form>á', false)
+            ->assertDontSee('á');
         $this->get('/register')->assertOk()->assertSee('Buat akun baru');
+    }
+
+    public function test_catalog_search_and_force_sync_require_appropriate_permissions(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://itunes.apple.com/search*' => Http::response([
+                'results' => [
+                    [
+                        'trackName' => 'Lagu Katalog',
+                        'artistName' => 'Artis Katalog',
+                        'collectionName' => 'Album Katalog',
+                        'primaryGenreName' => 'Pop',
+                        'releaseDate' => '2024-01-01T00:00:00Z',
+                        'artworkUrl100' => 'https://example.com/100x100bb.jpg',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $user = User::create([
+            'name' => 'Pendengar',
+            'email' => 'pendengar@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+        $admin = User::create([
+            'name' => 'Administrator',
+            'email' => 'admin@example.com',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+
+        $this->getJson('/catalog.php?q=lagu')->assertUnauthorized();
+        $this->getJson('/catalog.php?force=1')->assertUnauthorized();
+
+        $this->actingAs($user)->getJson('/catalog.php?force=1')->assertForbidden();
+        $this->actingAs($user)->getJson('/catalog.php?q=lagu')
+            ->assertOk()
+            ->assertJsonPath('tracks.0.title', 'Lagu Katalog')
+            ->assertJsonPath('tracks.0.cover_url', 'https://example.com/600x600bb.jpg');
+
+        $this->actingAs($admin)->getJson('/catalog.php?force=1')
+            ->assertOk()
+            ->assertJsonPath('added', 1);
+        $this->assertDatabaseHas('songs', [
+            'title' => 'Lagu Katalog',
+            'artist' => 'Artis Katalog',
+        ]);
+    }
+
+    public function test_login_is_rate_limited_after_repeated_failures(): void
+    {
+        User::create([
+            'name' => 'Pendengar',
+            'email' => 'throttle@example.com',
+            'password' => 'password',
+            'role' => 'user',
+        ]);
+
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $this->postJson('/api.php?action=login', [
+                'email' => 'throttle@example.com',
+                'password' => 'wrong-password',
+            ])->assertUnauthorized();
+        }
+
+        $this->postJson('/api.php?action=login', [
+            'email' => 'throttle@example.com',
+            'password' => 'wrong-password',
+        ])->assertTooManyRequests()
+            ->assertExactJson(['error' => 'Terlalu banyak percobaan login. Silakan coba lagi sebentar.']);
     }
 
     public function test_logged_in_users_see_the_add_song_action(): void

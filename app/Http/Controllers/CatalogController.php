@@ -7,6 +7,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 
 class CatalogController extends Controller
@@ -15,6 +16,10 @@ class CatalogController extends Controller
     {
         $query = trim((string) $request->query('q', ''));
         if ($request->has('q')) {
+            if (! Auth::check()) {
+                return response()->json(['error' => 'Silakan login terlebih dahulu.'], 401);
+            }
+
             if (mb_strlen($query) < 2) {
                 return response()->json(['tracks' => []]);
             }
@@ -32,7 +37,18 @@ class CatalogController extends Controller
             ]);
         }
 
-        if (Song::exists() && ! $request->boolean('force')) {
+        $forceSync = $request->boolean('force');
+        if ($forceSync) {
+            if (! Auth::check()) {
+                return response()->json(['error' => 'Silakan login terlebih dahulu.'], 401);
+            }
+
+            if (Auth::user()->role !== 'admin') {
+                return response()->json(['error' => 'Akses khusus administrator.'], 403);
+            }
+        }
+
+        if (Song::exists() && ! $forceSync) {
             return response()->json([
                 'added' => 0,
                 'skipped' => true,

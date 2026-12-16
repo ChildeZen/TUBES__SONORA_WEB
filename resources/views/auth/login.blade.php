@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="{{ asset('assets/style.css') }}">
   @if (config('services.google.client_id'))
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-  @endifá
+  @endif
 </head>
 <body class="auth-page">
   <button type="button" id="themeToggle" class="theme-toggle auth-theme-toggle" aria-label="Ganti ke Mode Gelap"></button>
@@ -48,7 +48,7 @@
       </label>
       <p class="form-error" id="formError"></p>
       <button class="btn btn-dark btn-wide" type="submit">Masuk</button>
-    </form>á
+    </form>
 
     <p class="auth-switch">Belum punya akun? <a href="{{ route('register') }}">Daftar sekarang</a></p>
   

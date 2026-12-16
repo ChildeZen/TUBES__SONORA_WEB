@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 
 class AuthApiController extends Controller
 {
@@ -32,10 +33,18 @@ class AuthApiController extends Controller
 
     public function login(LoginRequest $request): JsonResponse
     {
+        $throttleKey = 'login:'.mb_strtolower((string) $request->validated('email')).'|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($throttleKey, 10)) {
+            return response()->json([
+                'error' => 'Terlalu banyak percobaan login. Silakan coba lagi sebentar.',
+            ], 429);
+        }
+
         $email = $request->validated('email');
         $password = (string) $request->validated('password', '');
 
         if (Auth::attempt(['email' => $email, 'password' => $password])) {
+            RateLimiter::clear($throttleKey);
             $request->session()->regenerate();
 
             return response()->json([
@@ -43,6 +52,8 @@ class AuthApiController extends Controller
                 'user' => (new UserResource(Auth::user()))->resolve($request),
             ]);
         }
+
+        RateLimiter::hit($throttleKey, 60);
 
         $user = User::query()->where('email', $email)->first();
         if ($user && $user->password === null) {

@@ -9,12 +9,17 @@ function bindAuth(formId, action) {
       const response = await fetch(`/api.php?action=${action}`, {
         method: 'POST',
         headers: {
+          'Accept': 'application/json',
           'Content-Type': 'application/json',
           'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
         },
         credentials: 'same-origin',
         body: JSON.stringify(Object.fromEntries(new FormData(form)))
       });
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Server tidak mengembalikan respons yang valid. Silakan muat ulang halaman.');
+      }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Terjadi kesalahan');
       location.href = '/';
@@ -31,12 +36,17 @@ async function handleGoogleCredential(response) {
     const res = await fetch('/google-auth.php', {
       method: 'POST',
       headers: {
+        'Accept': 'application/json',
         'Content-Type': 'application/json',
         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
       },
       credentials: 'same-origin',
       body: JSON.stringify({ credential: response.credential })
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Server tidak mengembalikan respons yang valid. Silakan muat ulang halaman.');
+    }
     const result = await res.json();
     if (!res.ok) throw new Error(result.error || 'Login dengan Google gagal.');
     location.href = '/';
